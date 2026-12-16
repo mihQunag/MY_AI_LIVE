@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">My AI Live</string>
+    <string name="accessibility_service_label">My AI Live (Bong bóng AI)</string>
+    <string name="accessibility_service_description">Hiển thị bong bóng nổi và chụp màn hình khi bạn chạm vào để AI trả lời câu hỏi ngắn gọn ngay trên màn hình.</string>
+    <string name="bubble_content_description">Chạm để AI đọc màn hình và trả lời</string>
+</resources>

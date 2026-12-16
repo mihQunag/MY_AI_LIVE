@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/answer_pill_text"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_answer_pill"
+    android:elevation="6dp"
+    android:ellipsize="end"
+    android:lineSpacingExtra="2dp"
+    android:maxLines="4"
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="9dp"
+    android:textColor="#FFFFFF"
+    android:textSize="14sp"
+    android:textStyle="bold" />

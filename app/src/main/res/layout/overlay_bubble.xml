@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bubble_container"
+    android:layout_width="56dp"
+    android:layout_height="56dp"
+    android:background="@drawable/bg_bubble"
+    android:clickable="true"
+    android:contentDescription="@string/bubble_content_description"
+    android:elevation="8dp"
+    android:focusable="false">
+
+    <ImageView
+        android:id="@+id/bubble_icon"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="center"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_ai_sparkle" />
+
+    <ProgressBar
+        android:id="@+id/bubble_progress"
+        style="?android:attr/progressBarStyleSmall"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="#FFFFFF"
+        android:visibility="gone" />
+</FrameLayout>
