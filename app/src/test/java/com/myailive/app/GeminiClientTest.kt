@@ -107,4 +107,13 @@ class GeminiClientTest {
             GeminiClient.formatHttpError(400, """{"error":{"message":"API key not valid."}}""")
         )
     }
+
+    @Test
+    fun shouldRetry_retriesOnlyOn503WithinRetryLimit() {
+        assertTrue(GeminiClient.shouldRetry(503, 0))
+        assertTrue(GeminiClient.shouldRetry(503, 1))
+        assertFalse(GeminiClient.shouldRetry(503, 2))
+        assertFalse(GeminiClient.shouldRetry(429, 0))
+        assertFalse(GeminiClient.shouldRetry(400, 0))
+    }
 }

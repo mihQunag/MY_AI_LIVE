@@ -16,6 +16,8 @@ object GeminiClient {
 
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private val MODEL_PATTERN = Regex("^[a-zA-Z0-9._-]+$")
+    private const val MAX_503_RETRIES = 2
+    private const val RETRY_BASE_DELAY_MS = 1_500L
 
     fun askAboutImage(
         apiKey: String,
@@ -36,36 +38,50 @@ object GeminiClient {
         val endpoint = "$BASE_URL/$cleanModel:generateContent"
         val body = buildRequestBody(cleanModel, prompt, jpegBase64, attachments)
 
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("x-goog-api-key", cleanKey)
+        for (attempt in 0..MAX_503_RETRIES) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("x-goog-api-key", cleanKey)
+                }
+
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+                if (code in 200..299) {
+                    return parseAnswerText(responseText)
+                }
+                if (shouldRetry(code, attempt)) {
+                    try {
+                        Thread.sleep(RETRY_BASE_DELAY_MS * (attempt + 1))
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return Result.failure(IOException(formatHttpError(code, responseText)))
+                    }
+                    continue
+                }
+                return Result.failure(IOException(formatHttpError(code, responseText)))
+            } catch (_: SocketTimeoutException) {
+                return Result.failure(IOException("Quá thời gian chờ phản hồi AI"))
+            } catch (e: IOException) {
+                return Result.failure(IOException("Lỗi kết nối mạng: ${e.message ?: "không xác định"}"))
+            } finally {
+                conn?.disconnect()
             }
-
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-
-            if (code in 200..299) {
-                parseAnswerText(responseText)
-            } else {
-                Result.failure(IOException(formatHttpError(code, responseText)))
-            }
-        } catch (_: SocketTimeoutException) {
-            Result.failure(IOException("Quá thời gian chờ phản hồi AI"))
-        } catch (e: IOException) {
-            Result.failure(IOException("Lỗi kết nối mạng: ${e.message ?: "không xác định"}"))
-        } finally {
-            conn?.disconnect()
         }
+        return Result.failure(IOException("Máy chủ Gemini đang bận (503)"))
     }
+
+    internal fun shouldRetry(httpCode: Int, attempt: Int): Boolean =
+        httpCode == 503 && attempt < MAX_503_RETRIES
 
     internal fun buildRequestBody(
         model: String,
