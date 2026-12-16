@@ -9,6 +9,11 @@ import java.net.URL
 
 object GeminiClient {
 
+    sealed class Attachment {
+        data class Text(val title: String, val content: String) : Attachment()
+        data class InlineFile(val title: String, val mimeType: String, val base64: String) : Attachment()
+    }
+
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private val MODEL_PATTERN = Regex("^[a-zA-Z0-9._-]+$")
 
@@ -16,7 +21,8 @@ object GeminiClient {
         apiKey: String,
         model: String,
         prompt: String,
-        jpegBase64: String
+        jpegBase64: String,
+        attachments: List<Attachment> = emptyList()
     ): Result<String> {
         val cleanKey = apiKey.trim()
         val cleanModel = model.trim()
@@ -28,7 +34,7 @@ object GeminiClient {
         }
 
         val endpoint = "$BASE_URL/$cleanModel:generateContent"
-        val body = buildRequestBody(cleanModel, prompt, jpegBase64)
+        val body = buildRequestBody(cleanModel, prompt, jpegBase64, attachments)
 
         var conn: HttpURLConnection? = null
         return try {
@@ -61,8 +67,44 @@ object GeminiClient {
         }
     }
 
-    internal fun buildRequestBody(model: String, prompt: String, jpegBase64: String): String {
+    internal fun buildRequestBody(
+        model: String,
+        prompt: String,
+        jpegBase64: String,
+        attachments: List<Attachment> = emptyList()
+    ): String {
         val parts = JSONArray()
+
+        if (attachments.isNotEmpty()) {
+            parts.put(
+                JSONObject().put(
+                    "text",
+                    "Dưới đây là tài liệu tham khảo người dùng cung cấp. Hãy ưu tiên đối chiếu và dựa vào tài liệu này để trả lời câu hỏi trên ảnh chụp màn hình một cách chính xác nhất."
+                )
+            )
+            for (item in attachments) {
+                when (item) {
+                    is Attachment.Text -> {
+                        if (item.content.isNotBlank()) {
+                            parts.put(JSONObject().put("text", "[Tài liệu: ${item.title}]\n${item.content}"))
+                        }
+                    }
+                    is Attachment.InlineFile -> {
+                        parts.put(JSONObject().put("text", "[Tài liệu đính kèm: ${item.title}]"))
+                        parts.put(
+                            JSONObject().put(
+                                "inline_data",
+                                JSONObject()
+                                    .put("mime_type", item.mimeType)
+                                    .put("data", item.base64)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        parts
             .put(JSONObject().put("text", prompt))
             .put(
                 JSONObject().put(

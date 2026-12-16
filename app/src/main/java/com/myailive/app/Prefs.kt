@@ -27,6 +27,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_BUBBLE_ENABLED, true)
         set(value) = sp.edit().putBoolean(KEY_BUBBLE_ENABLED, value).apply()
 
+    var referenceNotes: String
+        get() = sp.getString(KEY_REFERENCE_NOTES, "") ?: ""
+        set(value) = sp.edit().putString(KEY_REFERENCE_NOTES, value.trim()).apply()
+
     companion object {
         private const val PREFS_NAME = "my_ai_live_prefs"
         private const val KEY_API_KEY = "api_key"
@@ -34,6 +38,7 @@ class Prefs(context: Context) {
         private const val KEY_PROMPT = "prompt"
         private const val KEY_AUTO_HIDE_SECONDS = "auto_hide_seconds"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
+        private const val KEY_REFERENCE_NOTES = "reference_notes"
 
         const val DEFAULT_MODEL = "gemini-2.5-flash"
         const val DEFAULT_AUTO_HIDE_SECONDS = 8

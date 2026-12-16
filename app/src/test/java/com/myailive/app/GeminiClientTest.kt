@@ -37,6 +37,28 @@ class GeminiClientTest {
     }
 
     @Test
+    fun buildRequestBody_includesReferenceTextAndPdfAttachmentsBeforeScreenshot() {
+        val raw = GeminiClient.buildRequestBody(
+            model = "gemini-3.5-flash-lite",
+            prompt = "Trả lời ngắn gọn",
+            jpegBase64 = "U0NSRUVO",
+            attachments = listOf(
+                GeminiClient.Attachment.Text("Đề cương", "Câu 1: Đáp án B"),
+                GeminiClient.Attachment.InlineFile("slide.pdf", "application/pdf", "UERGREFUQQ==")
+            )
+        )
+        val parts = JSONObject(raw).getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        // Expected order: ref intro, text doc, pdf label, pdf inline_data, user prompt, screenshot inline_data
+        assertEquals(6, parts.length())
+        assertTrue(parts.getJSONObject(0).getString("text").contains("tài liệu tham khảo"))
+        assertTrue(parts.getJSONObject(1).getString("text").contains("Câu 1: Đáp án B"))
+        assertEquals("application/pdf", parts.getJSONObject(3).getJSONObject("inline_data").getString("mime_type"))
+        assertEquals("UERGREFUQQ==", parts.getJSONObject(3).getJSONObject("inline_data").getString("data"))
+        assertEquals("Trả lời ngắn gọn", parts.getJSONObject(4).getString("text"))
+        assertEquals("U0NSRUVO", parts.getJSONObject(5).getJSONObject("inline_data").getString("data"))
+    }
+
+    @Test
     fun parseAnswerText_extractsTextAndSkipsThoughtParts() {
         val response = """
             {

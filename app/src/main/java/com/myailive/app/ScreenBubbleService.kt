@@ -34,6 +34,7 @@ import kotlin.math.roundToInt
 class ScreenBubbleService : AccessibilityService() {
 
     private lateinit var prefs: Prefs
+    private lateinit var documentStore: DocumentStore
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -56,6 +57,7 @@ class ScreenBubbleService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
+        documentStore = DocumentStore(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         instance = this
         if (prefs.bubbleEnabled) {
@@ -244,6 +246,7 @@ class ScreenBubbleService : AccessibilityService() {
 
         val model = prefs.model
         val prompt = prefs.prompt
+        val referenceNotes = prefs.referenceNotes
 
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
@@ -277,11 +280,13 @@ class ScreenBubbleService : AccessibilityService() {
                             softwareBitmap.recycle()
                         }
 
+                        val attachments = documentStore.loadAttachments(referenceNotes)
                         val result = GeminiClient.askAboutImage(
                             apiKey = apiKey,
                             model = model,
                             prompt = prompt,
-                            jpegBase64 = base64
+                            jpegBase64 = base64,
+                            attachments = attachments
                         )
 
                         mainHandler.post {
