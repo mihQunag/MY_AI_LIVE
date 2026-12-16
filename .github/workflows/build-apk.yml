@@ -3,7 +3,11 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -35,3 +39,28 @@ jobs:
         with:
           name: my-ai-live-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Prepare release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cp app/build/outputs/apk/debug/app-debug.apk "MyAILive-${GITHUB_REF_NAME}.apk"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: My AI Live ${{ github.ref_name }}
+          files: MyAILive-${{ github.ref_name }}.apk
+          body: |
+            ## My AI Live ${{ github.ref_name }}
+
+            Ứng dụng bong bóng nổi AI đọc màn hình và trả lời ngắn gọn ngay bên cạnh bong bóng (Android 11+).
+
+            ### Tính năng chính
+            - Bong bóng nổi kiểu Messenger: kéo thả tự do, tự hít cạnh trái/phải, kéo xuống dấu `✕` để ẩn.
+            - Chạm 1 phát chụp màn hình qua Accessibility Service → gửi Google Gemini API → bật khung trả lời ngắn gọn 1–2 dòng ngay cạnh bong bóng.
+            - Chạm câu trả lời để ẩn nhanh, nhấn giữ để sao chép.
+
+            ### Hướng dẫn cài đặt
+            1. Tải file `MyAILive-${{ github.ref_name }}.apk` bên dưới và cài lên điện thoại Android 11+.
+            2. Mở app → dán **Gemini API Key** (tạo miễn phí tại https://aistudio.google.com/apikey) → khuyên dùng model `gemini-3.5-flash-lite` hoặc `gemini-3.8-flash`.
+            3. Bật quyền **Trợ năng (Accessibility)** cho **My AI Live** rồi bấm **Lưu & Hiện bong bóng**.
