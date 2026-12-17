@@ -1,13 +1,11 @@
 package com.myailive.app
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
-import androidx.core.content.FileProvider
+import android.os.Environment
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -19,9 +17,6 @@ object AppUpdater {
     private const val GITHUB_REPO = "mihQunag/MY_AI_LIVE"
     private const val LATEST_RELEASE_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
     private const val USER_AGENT = "MyAILive-Android"
-    private const val UPDATES_DIR = "updates"
-    private const val MAX_REDIRECTS = 5
-    private const val BUFFER_SIZE = 16 * 1024
 
     data class UpdateInfo(
         val versionName: String,
@@ -31,8 +26,6 @@ object AppUpdater {
         val apkFileName: String,
         val apkSizeBytes: Long
     )
-
-    class DownloadCancelledException : IOException("Đã hủy tải bản cập nhật")
 
     fun checkForUpdate(
         currentVersion: String,
@@ -102,7 +95,7 @@ object AppUpdater {
             }
 
             if (downloadUrl.isEmpty()) {
-                return Result.failure(IOException("Phiên bản $tagName chưa có file APK để tải"))
+                return Result.failure(IOException("Phiên bản $tagName chưa có file cập nhật để tải"))
             }
 
             val notes = formatReleaseNotes(json.optString("body", ""))
@@ -164,135 +157,36 @@ object AppUpdater {
         return if (cleaned.length > 700) cleaned.take(700).trimEnd() + "…" else cleaned
     }
 
-    fun downloadApk(
-        context: Context,
-        info: UpdateInfo,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-        isCancelled: () -> Boolean
-    ): Result<File> {
-        val updatesDir = File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
-        val safeName = info.apkFileName
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .ifBlank { "MyAILive-${info.versionName}.apk" }
-        val targetFile = File(updatesDir, safeName)
-        val tempFile = File(updatesDir, "$safeName.tmp")
-
-        var conn: HttpURLConnection? = null
+    fun enqueueDownload(context: Context, info: UpdateInfo): Result<Long> {
         return try {
-            conn = openFollowingRedirects(info.downloadUrl)
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                return Result.failure(IOException("Tải bản cập nhật thất bại (HTTP $code)"))
-            }
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                ?: return Result.failure(IOException("Không tìm thấy trình tải xuống của hệ thống"))
+            val safeName = info.apkFileName
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .ifBlank { "MyAILive-v${info.versionName}.apk" }
 
-            val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: info.apkSizeBytes
-            var downloaded = 0L
-            var lastReported = 0L
+            val request = DownloadManager.Request(Uri.parse(info.downloadUrl))
+                .setTitle("Cập nhật My AI Live v${info.versionName}")
+                .setDescription("Tải xong chạm vào đây để cập nhật")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
 
-            conn.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        if (isCancelled()) {
-                            throw DownloadCancelledException()
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        if (downloaded - lastReported >= 32 * 1024 || (totalBytes > 0 && downloaded >= totalBytes)) {
-                            lastReported = downloaded
-                            onProgress(downloaded, totalBytes)
-                        }
-                    }
-                    output.flush()
-                }
-            }
-
-            if (isCancelled()) {
-                throw DownloadCancelledException()
-            }
-            if (downloaded <= 0L) {
-                throw IOException("File cập nhật tải về bị rỗng")
-            }
-
-            if (targetFile.exists()) targetFile.delete()
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
-            }
-            onProgress(downloaded, if (totalBytes > 0) totalBytes else downloaded)
-            Result.success(targetFile)
-        } catch (e: DownloadCancelledException) {
-            tempFile.delete()
-            Result.failure(e)
-        } catch (_: SocketTimeoutException) {
-            tempFile.delete()
-            Result.failure(IOException("Quá thời gian tải file cập nhật"))
-        } catch (e: IOException) {
-            tempFile.delete()
-            Result.failure(IOException(e.message ?: "Lỗi khi tải file cập nhật"))
-        } finally {
-            conn?.disconnect()
+            val downloadId = dm.enqueue(request)
+            Result.success(downloadId)
+        } catch (e: Exception) {
+            Result.failure(IOException(e.message ?: "Không thể bắt đầu tải cập nhật"))
         }
     }
 
-    private fun openFollowingRedirects(startUrl: String): HttpURLConnection {
-        var currentUrl = startUrl
-        repeat(MAX_REDIRECTS + 1) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", USER_AGENT)
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) {
-                    throw IOException("Chuyển hướng tải file không hợp lệ")
-                }
-                currentUrl = URL(URL(currentUrl), location).toString()
-            } else {
-                return conn
-            }
-        }
-        throw IOException("Quá nhiều lần chuyển hướng khi tải file")
-    }
-
-    fun canInstallPackages(context: Context): Boolean =
-        context.packageManager.canRequestPackageInstalls()
-
-    fun buildInstallPermissionIntent(context: Context): Intent =
-        Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:${context.packageName}")
-        )
-
-    fun buildInstallApkIntent(context: Context, apkFile: File): Intent {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
-        return Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun buildOpenDownloadsIntent(): Intent =
+        Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    }
 
-    fun cleanupOldApks(context: Context) {
-        val dir = File(context.cacheDir, UPDATES_DIR)
-        if (!dir.exists()) return
-        dir.listFiles()?.forEach { file ->
-            if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".tmp"))) {
-                file.delete()
-            }
+    fun buildBrowserDownloadIntent(url: String): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    }
 
     fun formatSize(bytes: Long): String {
         if (bytes <= 0L) return ""

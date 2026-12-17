@@ -15,7 +15,7 @@ val resolvedVersionName = (project.findProperty("appVersionName") as String?)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.2.0"
+    ?: "1.2.1"
 
 val resolvedVersionCode = (project.findProperty("appVersionCode") as String?)
     ?.toIntOrNull()
