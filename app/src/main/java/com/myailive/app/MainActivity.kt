@@ -10,12 +10,16 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -23,7 +27,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var documentStore: DocumentStore
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val updateExecutor = Executors.newSingleThreadExecutor()
+    private val isCheckingUpdate = AtomicBoolean(false)
+    private val downloadCancelled = AtomicBoolean(false)
+    private var availableUpdate: AppUpdater.UpdateInfo? = null
+    private var pendingInstallApk: File? = null
+    private var downloadDialog: AlertDialog? = null
 
+    private lateinit var tvAppVersion: TextView
+    private lateinit var btnCheckUpdate: Button
+    private lateinit var cardUpdateBanner: LinearLayout
+    private lateinit var tvUpdateBanner: TextView
     private lateinit var tvStatus: TextView
     private lateinit var etApiKey: EditText
     private lateinit var etModel: EditText
@@ -40,12 +54,33 @@ class MainActivity : AppCompatActivity() {
             if (uris.isNotEmpty()) importDocuments(uris)
         }
 
+    private val installPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val apk = pendingInstallApk
+            if (apk != null && apk.exists()) {
+                if (AppUpdater.canInstallPackages(this)) {
+                    pendingInstallApk = null
+                    launchApkInstaller(apk)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Chưa cấp quyền cài ứng dụng. Bạn cần bật \"Cho phép từ nguồn này\" để cập nhật.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         prefs = Prefs(this)
         documentStore = DocumentStore(this)
+        tvAppVersion = findViewById(R.id.tv_app_version)
+        btnCheckUpdate = findViewById(R.id.btn_check_update)
+        cardUpdateBanner = findViewById(R.id.card_update_banner)
+        tvUpdateBanner = findViewById(R.id.tv_update_banner)
         tvStatus = findViewById(R.id.tv_service_status)
         etApiKey = findViewById(R.id.et_api_key)
         etModel = findViewById(R.id.et_model)
@@ -57,11 +92,21 @@ class MainActivity : AppCompatActivity() {
         docsListContainer = findViewById(R.id.docs_list_container)
         btnToggleBubble = findViewById(R.id.btn_toggle_bubble)
 
+        tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
+
         etApiKey.setText(prefs.apiKey)
         etModel.setText(prefs.model)
         etPrompt.setText(prefs.prompt)
         etAutoHide.setText(prefs.autoHideSeconds.toString())
         etReferenceNotes.setText(prefs.referenceNotes)
+
+        btnCheckUpdate.setOnClickListener {
+            checkForUpdates(manual = true)
+        }
+
+        cardUpdateBanner.setOnClickListener {
+            availableUpdate?.let { showUpdateDialog(it) }
+        }
 
         findViewById<Button>(R.id.btn_open_accessibility).setOnClickListener {
             saveSettings()
@@ -104,6 +149,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderDocsList()
+        updateExecutor.execute { AppUpdater.cleanupOldApks(applicationContext) }
+        checkForUpdates(manual = false)
     }
 
     override fun onResume() {
@@ -120,8 +167,197 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        downloadCancelled.set(true)
+        downloadDialog?.dismiss()
+        downloadDialog = null
         ioExecutor.shutdownNow()
+        updateExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (!isCheckingUpdate.compareAndSet(false, true)) {
+            if (manual) {
+                Toast.makeText(this, "Đang kiểm tra cập nhật...", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (manual) {
+            btnCheckUpdate.isEnabled = false
+            btnCheckUpdate.text = "Đang kiểm tra..."
+        }
+
+        updateExecutor.execute {
+            val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            runOnUiThread {
+                isCheckingUpdate.set(false)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                btnCheckUpdate.isEnabled = true
+                btnCheckUpdate.text = "Cập nhật"
+
+                result.fold(
+                    onSuccess = { info ->
+                        if (info != null) {
+                            availableUpdate = info
+                            tvUpdateBanner.text = "Có bản cập nhật mới v${info.versionName}"
+                            cardUpdateBanner.visibility = View.VISIBLE
+                            showUpdateDialog(info)
+                        } else {
+                            availableUpdate = null
+                            cardUpdateBanner.visibility = View.GONE
+                            if (manual) {
+                                Toast.makeText(
+                                    this,
+                                    "Bạn đang dùng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        if (manual) {
+                            Toast.makeText(
+                                this,
+                                err.message ?: "Không kiểm tra được cập nhật",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun showUpdateDialog(info: AppUpdater.UpdateInfo) {
+        val sizeText = AppUpdater.formatSize(info.apkSizeBytes)
+        val header = buildString {
+            append("Phiên bản mới: v${info.versionName} (hiện tại: v${BuildConfig.VERSION_NAME})")
+            if (sizeText.isNotEmpty()) append("\nDung lượng: $sizeText")
+            if (info.releaseNotes.isNotBlank()) {
+                append("\n\n")
+                append(info.releaseNotes)
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Có bản cập nhật mới")
+            .setMessage(header)
+            .setPositiveButton("Cập nhật ngay") { _, _ ->
+                startDownloadAndInstall(info)
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
+    }
+
+    private fun startDownloadAndInstall(info: AppUpdater.UpdateInfo) {
+        downloadCancelled.set(false)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = dp(22)
+            val padV = dp(16)
+            setPadding(padH, padV, padH, dp(8))
+        }
+        val statusText = TextView(this).apply {
+            text = "Đang kết nối máy chủ tải bản v${info.versionName}..."
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 14f
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        downloadDialog?.dismiss()
+        downloadDialog = AlertDialog.Builder(this)
+            .setTitle("Đang tải cập nhật")
+            .setView(container)
+            .setCancelable(false)
+            .setNegativeButton("Hủy") { _, _ ->
+                downloadCancelled.set(true)
+            }
+            .create()
+            .also { it.show() }
+
+        updateExecutor.execute {
+            val result = AppUpdater.downloadApk(
+                context = applicationContext,
+                info = info,
+                onProgress = { downloaded, total ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (total > 0L) {
+                            val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                            progressBar.isIndeterminate = false
+                            progressBar.progress = percent
+                            statusText.text =
+                                "Đang tải... $percent% (${AppUpdater.formatSize(downloaded)} / ${AppUpdater.formatSize(total)})"
+                        } else {
+                            progressBar.isIndeterminate = true
+                            statusText.text = "Đang tải... ${AppUpdater.formatSize(downloaded)}"
+                        }
+                    }
+                },
+                isCancelled = { downloadCancelled.get() }
+            )
+
+            runOnUiThread {
+                downloadDialog?.dismiss()
+                downloadDialog = null
+                if (isFinishing || isDestroyed) return@runOnUiThread
+
+                result.fold(
+                    onSuccess = { apkFile ->
+                        installOrRequestPermission(apkFile)
+                    },
+                    onFailure = { err ->
+                        if (err !is AppUpdater.DownloadCancelledException) {
+                            Toast.makeText(
+                                this,
+                                err.message ?: "Tải bản cập nhật thất bại",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun installOrRequestPermission(apkFile: File) {
+        if (AppUpdater.canInstallPackages(this)) {
+            launchApkInstaller(apkFile)
+            return
+        }
+
+        pendingInstallApk = apkFile
+        AlertDialog.Builder(this)
+            .setTitle("Cấp quyền cài đặt cập nhật")
+            .setMessage("Bật \"Cho phép từ nguồn này\" cho My AI Live 1 lần để cập nhật trực tiếp mà không cần tải lại từ trình duyệt.")
+            .setPositiveButton("Mở cài đặt") { _, _ ->
+                installPermissionLauncher.launch(AppUpdater.buildInstallPermissionIntent(this))
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            saveSettings()
+            startActivity(AppUpdater.buildInstallApkIntent(this, apkFile))
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Không thể mở trình cài đặt: ${e.message ?: "lỗi không xác định"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun importDocuments(uris: List<Uri>) {
