@@ -1,10 +1,6 @@
 package com.myailive.app
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -17,11 +13,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -29,17 +23,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var documentStore: DocumentStore
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private val updateExecutor = Executors.newSingleThreadExecutor()
-    private val isCheckingUpdate = AtomicBoolean(false)
-    private var availableUpdate: AppUpdater.UpdateInfo? = null
-    private var activeDownloadId: Long = -1L
-    private var activeDownloadVersion: String? = null
-    private var downloadReceiverRegistered = false
 
-    private lateinit var tvAppVersion: TextView
-    private lateinit var btnCheckUpdate: Button
-    private lateinit var cardUpdateBanner: LinearLayout
-    private lateinit var tvUpdateBanner: TextView
     private lateinit var tvStatus: TextView
     private lateinit var etApiKey: EditText
     private lateinit var etModel: EditText
@@ -56,30 +40,12 @@ class MainActivity : AppCompatActivity() {
             if (uris.isNotEmpty()) importDocuments(uris)
         }
 
-    private val downloadCompleteReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val completedId = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
-            if (completedId != -1L && completedId == activeDownloadId) {
-                val version = activeDownloadVersion.orEmpty()
-                activeDownloadId = -1L
-                activeDownloadVersion = null
-                if (!isFinishing && !isDestroyed) {
-                    showDownloadReadyDialog(version)
-                }
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         prefs = Prefs(this)
         documentStore = DocumentStore(this)
-        tvAppVersion = findViewById(R.id.tv_app_version)
-        btnCheckUpdate = findViewById(R.id.btn_check_update)
-        cardUpdateBanner = findViewById(R.id.card_update_banner)
-        tvUpdateBanner = findViewById(R.id.tv_update_banner)
         tvStatus = findViewById(R.id.tv_service_status)
         etApiKey = findViewById(R.id.et_api_key)
         etModel = findViewById(R.id.et_model)
@@ -91,21 +57,11 @@ class MainActivity : AppCompatActivity() {
         docsListContainer = findViewById(R.id.docs_list_container)
         btnToggleBubble = findViewById(R.id.btn_toggle_bubble)
 
-        tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
-
         etApiKey.setText(prefs.apiKey)
         etModel.setText(prefs.model)
         etPrompt.setText(prefs.prompt)
         etAutoHide.setText(prefs.autoHideSeconds.toString())
         etReferenceNotes.setText(prefs.referenceNotes)
-
-        btnCheckUpdate.setOnClickListener {
-            checkForUpdates(manual = true)
-        }
-
-        cardUpdateBanner.setOnClickListener {
-            availableUpdate?.let { showUpdateDialog(it) }
-        }
 
         findViewById<Button>(R.id.btn_open_accessibility).setOnClickListener {
             saveSettings()
@@ -148,14 +104,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderDocsList()
-        ContextCompat.registerReceiver(
-            this,
-            downloadCompleteReceiver,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        downloadReceiverRegistered = true
-        checkForUpdates(manual = false)
     }
 
     override fun onResume() {
@@ -172,132 +120,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (downloadReceiverRegistered) {
-            try {
-                unregisterReceiver(downloadCompleteReceiver)
-            } catch (_: Exception) {
-            }
-            downloadReceiverRegistered = false
-        }
         ioExecutor.shutdownNow()
-        updateExecutor.shutdownNow()
         super.onDestroy()
-    }
-
-    private fun checkForUpdates(manual: Boolean) {
-        if (!isCheckingUpdate.compareAndSet(false, true)) {
-            if (manual) {
-                Toast.makeText(this, "Đang kiểm tra cập nhật...", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        if (manual) {
-            btnCheckUpdate.isEnabled = false
-            btnCheckUpdate.text = "Đang kiểm tra..."
-        }
-
-        updateExecutor.execute {
-            val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
-            runOnUiThread {
-                isCheckingUpdate.set(false)
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                btnCheckUpdate.isEnabled = true
-                btnCheckUpdate.text = "Cập nhật"
-
-                result.fold(
-                    onSuccess = { info ->
-                        if (info != null) {
-                            availableUpdate = info
-                            tvUpdateBanner.text = "Có bản cập nhật mới v${info.versionName}"
-                            cardUpdateBanner.visibility = View.VISIBLE
-                            showUpdateDialog(info)
-                        } else {
-                            availableUpdate = null
-                            cardUpdateBanner.visibility = View.GONE
-                            if (manual) {
-                                Toast.makeText(
-                                    this,
-                                    "Bạn đang dùng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    },
-                    onFailure = { err ->
-                        if (manual) {
-                            Toast.makeText(
-                                this,
-                                err.message ?: "Không kiểm tra được cập nhật",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                )
-            }
-        }
-    }
-
-    private fun showUpdateDialog(info: AppUpdater.UpdateInfo) {
-        val sizeText = AppUpdater.formatSize(info.apkSizeBytes)
-        val header = buildString {
-            append("Phiên bản mới: v${info.versionName} (hiện tại: v${BuildConfig.VERSION_NAME})")
-            if (sizeText.isNotEmpty()) append("\nDung lượng: $sizeText")
-            if (info.releaseNotes.isNotBlank()) {
-                append("\n\n")
-                append(info.releaseNotes)
-            }
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Có bản cập nhật mới")
-            .setMessage(header)
-            .setPositiveButton("Cập nhật ngay") { _, _ ->
-                startSystemDownload(info)
-            }
-            .setNegativeButton("Để sau", null)
-            .show()
-    }
-
-    private fun startSystemDownload(info: AppUpdater.UpdateInfo) {
-        saveSettings()
-        AppUpdater.enqueueDownload(this, info).fold(
-            onSuccess = { downloadId ->
-                activeDownloadId = downloadId
-                activeDownloadVersion = info.versionName
-                Toast.makeText(
-                    this,
-                    "Đang tải bản v${info.versionName} trên thanh thông báo. Tải xong chạm để cập nhật!",
-                    Toast.LENGTH_LONG
-                ).show()
-            },
-            onFailure = {
-                try {
-                    startActivity(AppUpdater.buildBrowserDownloadIntent(info.downloadUrl))
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        this,
-                        "Không thể mở liên kết tải cập nhật: ${e.message ?: "lỗi không xác định"}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        )
-    }
-
-    private fun showDownloadReadyDialog(version: String) {
-        val label = if (version.isNotBlank()) "v$version" else "bản mới"
-        AlertDialog.Builder(this)
-            .setTitle("Đã tải xong $label")
-            .setMessage("Chạm vào thông báo vừa tải xong hoặc mở thư mục Tải xuống để cập nhật đè trực tiếp (giữ nguyên toàn bộ cài đặt).")
-            .setPositiveButton("Mở Tải xuống") { _, _ ->
-                try {
-                    startActivity(AppUpdater.buildOpenDownloadsIntent())
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Hãy chạm vào file vừa tải trên thanh thông báo.", Toast.LENGTH_LONG).show()
-                }
-            }
-            .setNegativeButton("Đóng", null)
-            .show()
     }
 
     private fun importDocuments(uris: List<Uri>) {
