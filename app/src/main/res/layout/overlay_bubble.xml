@@ -5,17 +5,19 @@
     android:layout_height="56dp"
     android:background="@drawable/bg_bubble"
     android:clickable="true"
+    android:clipToOutline="true"
     android:contentDescription="@string/bubble_content_description"
     android:elevation="8dp"
-    android:focusable="false">
+    android:focusable="false"
+    android:foreground="@drawable/bg_bubble_ring">
 
     <ImageView
         android:id="@+id/bubble_icon"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_gravity="center"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:importantForAccessibility="no"
-        android:src="@drawable/ic_ai_sparkle" />
+        android:scaleType="centerCrop"
+        android:src="@drawable/app_logo" />
 
     <ProgressBar
         android:id="@+id/bubble_progress"

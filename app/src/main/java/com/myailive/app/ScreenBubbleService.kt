@@ -329,8 +329,10 @@ class ScreenBubbleService : AccessibilityService() {
     }
 
     private fun setLoading(loading: Boolean) {
-        bubbleView?.setBackgroundResource(if (loading) R.drawable.bg_bubble_loading else R.drawable.bg_bubble)
-        bubbleIcon?.visibility = if (loading) View.GONE else View.VISIBLE
+        bubbleView?.foreground = getDrawable(
+            if (loading) R.drawable.bg_bubble_loading else R.drawable.bg_bubble_ring
+        )
+        bubbleIcon?.alpha = if (loading) 0.45f else 1f
         bubbleProgress?.visibility = if (loading) View.VISIBLE else View.GONE
     }
 
